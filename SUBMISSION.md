@@ -28,7 +28,7 @@ The submitted dashboard uses synthetic freight data and shows every update or es
 
 ## Links
 
-- Code repository: `TO_BE_FILLED_AFTER_GITHUB_PUBLISH`
+- Code repository: https://github.com/kylosonic/clearroad-voice-dispatch
 - Demo video: `TO_BE_FILLED_AFTER_YOUTUBE_UPLOAD`
 - Testing phone number: `TO_BE_FILLED_AFTER_TWILIO_PROVISIONING`
 - Hosted dashboard: `TO_BE_FILLED_AFTER_DEPLOYMENT`
