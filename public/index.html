@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="ClearRoad is a hands-free, evidence-safe dispatch line for independent truck drivers." />
+    <title>ClearRoad Voice Dispatch</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="ClearRoad home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span></span>
+        <span>ClearRoad</span>
+      </a>
+      <div class="topbar-meta">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span id="modeLabel">Dispatch console</span>
+        <span class="divider"></span>
+        <time id="clock" aria-label="Current time"></time>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">TWILIO CONVERSATION RELAY · TRACK 1</p>
+          <h1>The after-hours dispatch line that <em>checks before it changes.</em></h1>
+          <p class="lede">Drivers call. ClearRoad reads the load, asks one useful question at a time, reads the update back, and records it only after explicit confirmation.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#simulator">Try the voice flow</a>
+            <a class="button quiet" href="#operations">View live queue</a>
+          </div>
+        </div>
+        <aside class="callout">
+          <p class="callout-label">The safety rule</p>
+          <p>No invented ETAs. No implied dispatch acceptance. If the load cannot be proven, the agent asks for a human.</p>
+          <div class="sound-wave" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </aside>
+      </section>
+
+      <section class="metrics" aria-label="Product principles">
+        <article><strong id="loadCount">—</strong><span>loads in view</span></article>
+        <article><strong id="eventCount">—</strong><span>auditable events</span></article>
+        <article><strong>48 kHz</strong><span>voice-first handoff</span></article>
+      </section>
+
+      <section id="operations" class="workspace">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">DISPATCH DESK</p>
+            <h2>One clear operational picture</h2>
+          </div>
+          <button class="button quiet compact" id="refreshButton" type="button">Refresh</button>
+        </div>
+        <div class="operations-grid">
+          <div>
+            <h3 class="subhead">Active loads</h3>
+            <div id="loads" class="load-grid" aria-live="polite"></div>
+          </div>
+          <aside class="activity-panel">
+            <div class="activity-heading">
+              <h3 class="subhead">Audit trail</h3>
+              <span class="status-pill">Human review</span>
+            </div>
+            <div id="events" class="events" aria-live="polite"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="simulator" class="simulation-section">
+        <div class="simulation-copy">
+          <p class="eyebrow">LIVE SIMULATOR</p>
+          <h2>Hear the logic without hearing hold music.</h2>
+          <p>This browser console exercises the same Conversation Relay message path as a phone call. The demo data is synthetic and clearly labeled.</p>
+          <ol class="flow-list">
+            <li><span>01</span>Identify the load</li>
+            <li><span>02</span>Clarify the facts</li>
+            <li><span>03</span>Read back and confirm</li>
+            <li><span>04</span>Update the queue with an audit event</li>
+          </ol>
+        </div>
+
+        <div class="phone-shell">
+          <div class="phone-head">
+            <span class="phone-signal"><i></i><i></i><i></i></span>
+            <span id="callStatus">CONNECTING</span>
+            <span id="callTimer">00:00</span>
+          </div>
+          <div class="phone-body">
+            <p class="caller-label">CLEARROAD · VOICE LINE</p>
+            <h3>Driver check-in</h3>
+            <div id="transcript" class="transcript" aria-live="polite">
+              <div class="bubble agent">ClearRoad dispatch. Tell me your load number and what has changed.</div>
+            </div>
+          </div>
+          <form id="promptForm" class="prompt-form">
+            <label class="sr-only" for="promptInput">Say or type a driver update</label>
+            <input id="promptInput" autocomplete="off" maxlength="500" placeholder="Load LP-1042 is delayed by traffic…" />
+            <button type="submit" aria-label="Send message"><span>Send</span> ↗</button>
+          </form>
+          <div class="quick-prompts" aria-label="Example prompts">
+            <button type="button" data-prompt="Load LP-1042 status">Check status</button>
+            <button type="button" data-prompt="LP-1042 is delayed by traffic near Elizabethtown. ETA six thirty.">Report delay</button>
+            <button type="button" data-prompt="My brakes are smoking and I am on the shoulder.">Escalate hazard</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="architecture">
+        <p class="eyebrow">UNDER THE HOOD</p>
+        <div class="architecture-grid">
+          <article><span>01</span><h3>Twilio</h3><p>Handles the phone call, speech recognition, turn taking, interruption, and natural text-to-speech.</p></article>
+          <article><span>02</span><h3>Tool-first agent</h3><p>Checks the load before speaking and cannot commit an update unless the driver explicitly confirms the read-back.</p></article>
+          <article><span>03</span><h3>Human escape hatch</h3><p>Queues the exact reason and available context whenever the agent hits an evidence or confidence boundary.</p></article>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>ClearRoad is a hackathon prototype using synthetic freight data. It is not an emergency service, dispatch guarantee, or safety certification.</p>
+      <p>Built for the Twilio Voice AI Hackathon · 2026</p>
+    </footer>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,220 +1,224 @@
 import Fastify from "fastify";
+import fastifyFormBody from "@fastify/formbody";
 import fastifyWs from "@fastify/websocket";
-import fastifyFormBody from '@fastify/formbody';
-import OpenAI from "openai";
 import dotenv from "dotenv";
-import axios from "axios";
+import OpenAI from "openai";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import twilio from "twilio";
+import { OpenAIAgent, RuleBasedAgent } from "./src/agent.js";
+import { defaultStore, DispatchStore } from "./src/data.js";
+
 dotenv.config();
 
-const PORT = process.env.PORT || 8080;
-const DOMAIN = process.env.NGROK_URL;
-const WS_URL = `wss://${DOMAIN}/ws`;
-const WELCOME_GREETING =
-  "Hi! I am a voice assistant powered by Twilio and Open A I . Ask me anything!";
-const SYSTEM_PROMPT = `You are a helpful assistant. This conversation is being translated to voice, so answer carefully. 
-When you respond, please spell out all numbers, for example twenty not 20. Do not include emojis in your responses. Do not include bullet points, asterisks, or special symbols.
-You should use the 'get_programming_joke' function only when the user is asking for a programming joke (or a very close prompt, such as developer or software engineering joke). For other requests, including other types of jokes, you should use your own knowledge.`;
-const sessions = new Map();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WELCOME_GREETING = "ClearRoad dispatch. Tell me your load number and what has changed.";
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
-async function getJoke() {
-  // Use jokeapi.dev to fetch a clean joke
-  const response = await axios.get(
-    "https://v2.jokeapi.dev/joke/Programming?safe-mode"
-  );
-  const data = response.data;
-  return data.type === "single"
-    ? data.joke
-    : `${data.setup} ... ${data.delivery}`;
+function publicHost() {
+  return process.env.PUBLIC_HOST?.trim().replace(/^https?:\/\//, "").replace(/\/$/, "") ?? "";
 }
 
-async function aiResponseStream(conversation, ws) {
-  const tools = [
-    {
-      type: "function",
-      name: "get_programming_joke",
-      description: "Fetches a programming joke",
-      parameters: {
-        type: "object",
-        properties: {},
-        required: [],
-        additionalProperties: false,
-      },
-      strict: true,
+export function websocketUrl() {
+  if (process.env.PUBLIC_WSS_URL) return process.env.PUBLIC_WSS_URL.replace(/^https:/, "wss:");
+  const host = publicHost();
+  return host ? `wss://${host}/ws` : "wss://example.invalid/ws";
+}
+
+function xmlEscape(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function buildTwiml() {
+  const url = xmlEscape(websocketUrl());
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <ConversationRelay
+      url="${url}"
+      welcomeGreeting="${xmlEscape(WELCOME_GREETING)}"
+      welcomeGreetingInterruptible="speech"
+      interruptible="speech"
+      reportInputDuringAgentSpeech="speech"
+      language="en-US"
+      ttsProvider="Google"
+      voice="en-US-Journey-O"
+      transcriptionProvider="Deepgram"
+      applicationReconnect="true"
+    />
+  </Connect>
+</Response>`;
+}
+
+function validateTwilioSignature(request) {
+  const authToken = process.env.TWILIO_AUTH_TOKEN;
+  const allowUnsigned = process.env.ALLOW_UNSIGNED_WEBHOOKS === "true" || process.env.NODE_ENV !== "production";
+  if (!authToken || allowUnsigned) return true;
+  const host = publicHost();
+  if (!host) return false;
+  const signature = request.headers["x-twilio-signature"];
+  if (typeof signature !== "string") return false;
+  const body = request.body && typeof request.body === "object" ? request.body : {};
+  return twilio.validateRequest(authToken, signature, `https://${host}${request.url}`, body);
+}
+
+function safeSend(socket, payload) {
+  if (socket.readyState === 1) socket.send(JSON.stringify(payload));
+}
+
+function tokenChunks(text) {
+  const chunks = String(text).match(/\S+\s*/g) ?? [];
+  const grouped = [];
+  for (const chunk of chunks) {
+    const previous = grouped.at(-1);
+    if (previous && previous.length + chunk.length <= 72) grouped[grouped.length - 1] = previous + chunk;
+    else grouped.push(chunk);
+  }
+  return grouped;
+}
+
+function speak(socket, text) {
+  for (const token of tokenChunks(text)) safeSend(socket, { type: "text", token, last: false });
+  safeSend(socket, { type: "text", token: "", last: true });
+}
+
+export function createAgent({ store }) {
+  if (!process.env.OPENAI_API_KEY) return new RuleBasedAgent({ store });
+  return new OpenAIAgent({
+    store,
+    client: new OpenAI({ apiKey: process.env.OPENAI_API_KEY }),
+    model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
+  });
+}
+
+export function buildServer({ store = defaultStore, agent = createAgent({ store }) } = {}) {
+  const fastify = Fastify({ logger: false });
+  fastify.register(fastifyWs);
+  fastify.register(fastifyFormBody);
+
+  fastify.get("/healthz", async () => ({ ok: true, mode: process.env.OPENAI_API_KEY ? "live-ai" : "local-demo" }));
+  fastify.get("/api/loads", async () => ({ loads: store.listLoads() }));
+  fastify.get("/api/events", async (request) => {
+    const limit = Number(request.query?.limit ?? 20);
+    return { events: store.listEvents(Number.isFinite(limit) ? limit : 20) };
+  });
+  for (const [url, file, contentType] of [
+    ["/", "index.html", "text/html; charset=utf-8"],
+    ["/app.js", "app.js", "text/javascript; charset=utf-8"],
+    ["/styles.css", "styles.css", "text/css; charset=utf-8"],
+  ]) {
+    fastify.get(url, async (_request, reply) => reply.type(contentType).send(await readFile(path.join(__dirname, "public", file))));
+  }
+  fastify.route({
+    method: ["GET", "POST"],
+    url: "/twiml",
+    handler: async (request, reply) => {
+      if (!validateTwilioSignature(request)) return reply.code(403).send({ error: "Invalid Twilio signature" });
+      return reply.type("text/xml").send(buildTwiml());
     },
-  ];
-
-  const stream = await openai.responses.create({
-    model: "gpt-5.4-mini",
-    instructions: SYSTEM_PROMPT,
-    input: conversation,
-    tools: tools,
-    stream: true,
   });
 
-  const assistantSegments = [];
+  fastify.register(async (instance) => {
+    instance.get("/ws", { websocket: true }, (socket) => {
+      let session = null;
+      let controller = null;
+      let generation = 0;
 
-  console.log("Received response chunks:");
-  for await (const event of stream) {
-    if (event.type === "response.output_text.delta") {
-      const content = event.delta;
-
-      console.log("Chunk:", content);
-      ws.send(JSON.stringify({
-        type: "text",
-        token: content,
-        last: false,
-      }));
-      assistantSegments.push(content);
-    }
-
-    if (event.type === "response.output_item.done" && event.item?.type === "function_call") {
-      if (event.item.name === "get_programming_joke") {
-        const joke = await getJoke();
-
-        // Append tool call and result for conversation history
-        conversation.push({
-          type: "function_call",
-          call_id: event.item.call_id,
-          name: event.item.name,
-          arguments: event.item.arguments,
-        });
-        conversation.push({
-          type: "function_call_output",
-          call_id: event.item.call_id,
-          output: joke,
-        });
-
-        ws.send(JSON.stringify({ type: "text", token: joke, last: true }));
-        assistantSegments.push(joke);
-        console.log("Fetched joke:", joke);
-      }
-    }
-  }
-
-  ws.send(JSON.stringify({
-    type: "text",
-    token: "",
-    last: true,
-  }));
-  console.log("Assistant response complete.");
-
-  const sessionData = sessions.get(ws.callSid);
-  sessionData.conversation.push({
-    role: "assistant",
-    content: assistantSegments.join(""),
-  });
-  console.log(
-    "Final accumulated response:",
-    JSON.stringify(assistantSegments.join(""))
-  );
-}
-
-const fastify = Fastify();
-fastify.register(fastifyWs);
-fastify.register(fastifyFormBody);
-fastify.all("/twiml", async (request, reply) => {
-  reply.type("text/xml").send(
-    `<?xml version="1.0" encoding="UTF-8"?>
-    <Response>
-      <Connect>
-        <ConversationRelay url="${WS_URL}" welcomeGreeting="${WELCOME_GREETING}" />
-      </Connect>
-    </Response>`
-  );
-});
-
-fastify.register(async function (fastify) {
-  fastify.get("/ws", { websocket: true }, (ws, req) => {
-    ws.on("message", async (data) => {
-      const message = JSON.parse(data);
-
-      switch (message.type) {
-        case "setup":
-          const callSid = message.callSid;
-          console.log("Setup for call:", callSid);
-          ws.callSid = callSid;
-          sessions.set(callSid, {
-            conversation: [],
-            lastFullResponse: [],
+      const runTurn = async () => {
+        if (!session || session.messages.at(-1)?.role !== "user" || session.busy) return;
+        const current = session;
+        const turn = ++generation;
+        controller = new AbortController();
+        current.busy = true;
+        try {
+          const reply = await agent.reply({
+            messages: current.messages,
+            caller: current.caller,
+            callSid: current.callSid,
+            signal: controller.signal,
           });
-          break;
-        case "prompt":
-          console.log("Processing prompt:", message.voicePrompt);
-          const sessionData = sessions.get(ws.callSid);
-          sessionData.conversation.push({
-            role: "user",
-            content: message.voicePrompt,
-          });
+          if (turn !== generation) return;
+          current.messages.push({ role: "assistant", content: reply });
+          speak(socket, reply);
+        } catch (error) {
+          if (error?.name !== "AbortError" && turn === generation) {
+            console.error("Voice turn failed", error);
+            const fallback = "I hit a dispatch-system error. I have not changed the load. Please call back or ask for a human dispatcher.";
+            current.messages.push({ role: "assistant", content: fallback });
+            speak(socket, fallback);
+          }
+        } finally {
+          if (turn === generation) current.busy = false;
+        }
+      };
 
-          aiResponseStream(sessionData.conversation, ws);
-          break;
-        case "interrupt":
-          console.log(
-            "Handling interruption; last utterance: ",
-            message.utteranceUntilInterrupt
-          );
-          handleInterrupt(ws.callSid, message.utteranceUntilInterrupt);
-          break;
-        default:
-          console.warn("Unknown message type received:", message.type);
-          break;
-      }
-    });
+      socket.on("message", (data) => {
+        let message;
+        try {
+          message = JSON.parse(String(data));
+        } catch {
+          safeSend(socket, { type: "text", token: "I could not read that message.", last: true });
+          return;
+        }
 
-    ws.on("close", () => {
-      console.log("WebSocket connection closed");
-      sessions.delete(ws.callSid);
+        if (message.type === "setup") {
+          session = {
+            callSid: message.callSid || `local-${Date.now()}`,
+            caller: message.from || "unknown",
+            messages: [],
+            busy: false,
+          };
+          return;
+        }
+
+        if (!session) return;
+        if (message.type === "prompt" && message.voicePrompt) {
+          if (controller) controller.abort();
+          generation += 1;
+          session.busy = false;
+          session.messages.push({ role: "user", content: String(message.voicePrompt).slice(0, 2000) });
+          void runTurn();
+          return;
+        }
+
+        if (message.type === "interrupt") {
+          controller?.abort();
+          generation += 1;
+          session.busy = false;
+          return;
+        }
+
+        if (message.type === "error") console.error("Conversation Relay error", message);
+      });
+
+      socket.on("close", () => controller?.abort());
     });
   });
-});
 
-function handleInterrupt(callSid, utteranceUntilInterrupt) {
-  const sessionData = sessions.get(callSid);
-  const conversation = sessionData.conversation;
+  fastify.setErrorHandler((error, request, reply) => {
+    request.log.error(error);
+    reply.code(500).send({ error: "Internal server error" });
+  });
 
-  let updatedConversation = [...conversation];
-
-  const interruptedIndex = updatedConversation.findIndex(
-    (message) =>
-      message.role === "assistant" &&
-      message.content &&
-      message.content.includes(utteranceUntilInterrupt)
-  );
-
-  if (interruptedIndex !== -1) {
-    const interruptedMessage = updatedConversation[interruptedIndex];
-
-    const interruptPosition = interruptedMessage.content.indexOf(
-      utteranceUntilInterrupt
-    );
-    const truncatedContent = interruptedMessage.content.substring(
-      0,
-      interruptPosition + utteranceUntilInterrupt.length
-    );
-
-    updatedConversation[interruptedIndex] = {
-      ...interruptedMessage,
-      content: truncatedContent,
-    };
-
-    updatedConversation = updatedConversation.filter(
-      (message, index) =>
-        !(index > interruptedIndex && message.role === "assistant")
-    );
-  }
-
-  sessionData.conversation = updatedConversation;
-  sessions.set(callSid, sessionData);
+  return fastify;
 }
 
-try {
-  fastify.listen({ port: PORT });
-  console.log(
-    `Server running at http://localhost:${PORT} and wss://${DOMAIN}/ws`
-  );
-} catch (err) {
-  fastify.log.error(err);
-  process.exit(1);
+async function start() {
+  const store = new DispatchStore();
+  const app = buildServer({ store });
+  const port = Number(process.env.PORT || 8080);
+  await app.listen({ host: "0.0.0.0", port });
+  console.log(`ClearRoad listening on http://localhost:${port}`);
+  console.log(`Twilio webhook: https://${publicHost() || "YOUR_TUNNEL"}/twiml`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  start().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }
