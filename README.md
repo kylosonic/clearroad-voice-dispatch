@@ -102,6 +102,17 @@ This prints a complete three-turn driver interaction and the resulting audit eve
 
 Never commit `.env` files, Twilio auth tokens, OpenAI keys, or phone numbers intended to remain private.
 
+## Container deployment
+
+The included Dockerfile is designed for a long-lived WebSocket host such as Fly.io, Render, Railway, or a standard VPS:
+
+```bash
+docker build -t clearroad-voice-dispatch .
+docker run --rm -p 8080:8080 --env-file .env clearroad-voice-dispatch
+```
+
+The public host must support WebSocket upgrades and remain available during judging. Set `PUBLIC_HOST` to the deployed host before configuring the Twilio webhook.
+
 ## Safety and scope
 
 ClearRoad is a hackathon prototype, not an emergency-dispatch service. It does not determine whether a vehicle is safe to operate, promise a delivery window, or replace a human dispatcher. For immediate danger, the agent directs the caller to emergency services and queues a factual escalation.
